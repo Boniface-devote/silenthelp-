@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_colors.dart';
 
 class ResponsiveShell extends StatelessWidget {
   final Widget child;
@@ -26,7 +27,7 @@ class ResponsiveShell extends StatelessWidget {
             : padding;
 
         return Container(
-          color: Theme.of(context).colorScheme.surface,
+          color: AppColors.background,
           child: Center(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: resolvedMaxWidth),

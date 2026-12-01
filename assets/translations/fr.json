@@ -18,6 +18,8 @@
   "greeting_afternoon": "Bon après-midi",
   "greeting_evening": "Bonsoir",
   "home_sub": "De quoi avez-vous besoin aujourd’hui ?",
+  "home_tools_title": "Vos outils",
+  "home_profile_error": "Impossible de charger votre profil.",
   "sos": "URGENCE SOS",
   "sos_sub": "Appuyez pour envoyer un signal d’urgence",
   "talk": "Mode conversation",

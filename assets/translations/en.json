@@ -18,6 +18,8 @@
   "greeting_afternoon": "Good afternoon",
   "greeting_evening": "Good evening",
   "home_sub": "What do you need today?",
+  "home_tools_title": "Your tools",
+  "home_profile_error": "Could not load your profile.",
   "sos": "SOS EMERGENCY",
   "sos_sub": "Tap to send help signal",
   "talk": "Talk mode",
