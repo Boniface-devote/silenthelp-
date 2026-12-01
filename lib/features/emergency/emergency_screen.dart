@@ -500,13 +500,16 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.sms_outlined),
+              leading: const Icon(Icons.sms_rounded, color: AppColors.teal),
               title: Text(context.tr('send_via_sms')),
               subtitle: Text(context.tr('sms_channel_description')),
               onTap: () => Navigator.pop(dialogContext, MessageChannel.sms),
             ),
             ListTile(
-              leading: const Icon(Icons.chat_outlined),
+              leading: const Icon(
+                Icons.chat_rounded,
+                color: Color(0xFF25D366),
+              ),
               title: Text(context.tr('send_via_whatsapp')),
               subtitle: Text(context.tr('whatsapp_channel_description')),
               onTap: () =>

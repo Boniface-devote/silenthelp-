@@ -282,13 +282,16 @@ class _AbuseReportScreenState extends ConsumerState<AbuseReportScreen> {
           TextButton.icon(
             onPressed: () =>
                 Navigator.pop(dialogContext, MessageChannel.sms),
-            icon: const Icon(Icons.sms_outlined),
+            icon: const Icon(Icons.sms_rounded, color: AppColors.teal),
             label: Text(context.tr('send_via_sms')),
           ),
           ElevatedButton.icon(
             onPressed: () =>
                 Navigator.pop(dialogContext, MessageChannel.whatsapp),
-            icon: const Icon(Icons.chat_outlined),
+            icon: const Icon(
+              Icons.chat_rounded,
+              color: Color(0xFF25D366),
+            ),
             label: Text(context.tr('send_via_whatsapp')),
           ),
         ],
