@@ -5,6 +5,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/sms_service.dart';
+import '../../core/services/whatsapp_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../settings/settings_provider.dart';
@@ -254,7 +255,7 @@ class _AbuseReportScreenState extends ConsumerState<AbuseReportScreen> {
     report.write(context.tr('report_sms_request'));
     final message = report.toString();
 
-    final confirmed = await showDialog<bool>(
+    final channel = await showDialog<MessageChannel>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(context.tr('report_review_title')),
@@ -275,20 +276,40 @@ class _AbuseReportScreenState extends ConsumerState<AbuseReportScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(context.tr('cancel')),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(context.tr('report_send')),
+          TextButton.icon(
+            onPressed: () =>
+                Navigator.pop(dialogContext, MessageChannel.sms),
+            icon: const Icon(Icons.sms_outlined),
+            label: Text(context.tr('send_via_sms')),
+          ),
+          ElevatedButton.icon(
+            onPressed: () =>
+                Navigator.pop(dialogContext, MessageChannel.whatsapp),
+            icon: const Icon(Icons.chat_outlined),
+            label: Text(context.tr('send_via_whatsapp')),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (channel == null || !mounted) return;
 
     setState(() => _sending = true);
     try {
+      if (channel == MessageChannel.whatsapp) {
+        final status = await WhatsAppService.openChat(
+          phone: selectedRecipient.number,
+          message: message,
+        );
+        if (status == WhatsAppOpenStatus.opened) {
+          _showMessage(context.tr('whatsapp_opened'));
+          return;
+        }
+        if (!await _confirmSmsFallback(status)) return;
+      }
+
       final result = await SmsService.sendSms(
         phone: selectedRecipient.number,
         message: message,
@@ -320,6 +341,30 @@ class _AbuseReportScreenState extends ConsumerState<AbuseReportScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _confirmSmsFallback(WhatsAppOpenStatus status) async {
+    final title = status == WhatsAppOpenStatus.invalidPhone
+        ? 'whatsapp_invalid_phone'
+        : 'whatsapp_unavailable';
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(context.tr(title)),
+            content: Text(context.tr('whatsapp_sms_fallback_prompt')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(context.tr('cancel')),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(context.tr('send_via_sms')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 }
 

@@ -12,6 +12,7 @@ import '../../shared/widgets/contact_row.dart';
 import '../../core/services/location_service.dart';
 import '../../core/services/haptics_service.dart';
 import '../../core/services/sms_service.dart';
+import '../../core/services/whatsapp_service.dart';
 import 'emergency_provider.dart';
 import '../settings/settings_provider.dart';
 
@@ -115,14 +116,18 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
   Future<void> _sendSafeStatus(AsyncValue<UserProfile> profileAsync) async {
     final profile = profileAsync.valueOrNull;
     if (profile == null) return;
+    final channel = await _chooseMessageChannel();
+    if (channel == null) return;
     final contacts = await _chooseCheckInRecipients(
       allContacts: _trustedContacts(profile),
       defaults: _trustedContacts(profile, includeMedical: false),
+      allowMultiple: channel == MessageChannel.sms,
       title: context.tr('checkin_choose_safe_recipients'),
     );
     if (contacts == null) return;
     await _sendCheckIn(
       contacts: contacts,
+      channel: channel,
       status: context.tr('checkin_status_safe'),
       category: context.tr('risk_none'),
     );
@@ -193,9 +198,12 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
     if (selection == null) return;
 
     final urgent = selection.$2 == context.tr('danger_now');
+    final channel = await _chooseMessageChannel();
+    if (channel == null) return;
     final contacts = await _chooseCheckInRecipients(
       allContacts: _trustedContacts(profile),
       defaults: _trustedContacts(profile, includeMedical: urgent),
+      allowMultiple: channel == MessageChannel.sms,
       title: context.tr('checkin_choose_help_recipients'),
     );
     if (contacts == null) return;
@@ -209,6 +217,11 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
             'checkin_confirm_help_body',
             namedArgs: {
               'category': selection.$1,
+              'channel': context.tr(
+                channel == MessageChannel.sms
+                    ? 'sms_channel_name'
+                    : 'whatsapp_channel_name',
+              ),
               'contacts': contacts
                   .map((contact) => contact.name.isEmpty ? contact.role : contact.name)
                   .join(', '),
@@ -222,7 +235,13 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(context.tr('send_sms')),
+            child: Text(
+              context.tr(
+                channel == MessageChannel.sms
+                    ? 'send_via_sms'
+                    : 'send_via_whatsapp',
+              ),
+            ),
           ),
         ],
       ),
@@ -231,6 +250,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
 
     await _sendCheckIn(
       contacts: contacts,
+      channel: channel,
       status: context.tr(
         urgent ? 'checkin_status_urgent' : 'checkin_status_help',
       ),
@@ -242,6 +262,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
   _chooseCheckInRecipients({
     required List<({String name, String role, String number})> allContacts,
     required List<({String name, String role, String number})> defaults,
+    required bool allowMultiple,
     required String title,
   }) async {
     if (allContacts.isEmpty) {
@@ -249,7 +270,10 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
       return null;
     }
 
-    final selectedNumbers = defaults.map((contact) => contact.number).toSet();
+    final initialSelection = allowMultiple ? defaults : defaults.take(1);
+    final selectedNumbers = initialSelection
+        .map((contact) => contact.number)
+        .toSet();
     return showDialog<List<({String name, String role, String number})>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -259,23 +283,43 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final contact in allContacts)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: selectedNumbers.contains(contact.number),
-                  title: Text(
-                    contact.name.isEmpty ? contact.role : contact.name,
+                if (allowMultiple)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: selectedNumbers.contains(contact.number),
+                    title: Text(
+                      contact.name.isEmpty ? contact.role : contact.name,
+                    ),
+                    subtitle: Text(
+                      '${contact.role} · ${contact.number}',
+                    ),
+                    onChanged: (selected) => setDialogState(() {
+                      if (selected == true) {
+                        selectedNumbers.add(contact.number);
+                      } else {
+                        selectedNumbers.remove(contact.number);
+                      }
+                    }),
+                  )
+                else
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: contact.number,
+                    groupValue: selectedNumbers.isEmpty
+                        ? null
+                        : selectedNumbers.first,
+                    title: Text(
+                      contact.name.isEmpty ? contact.role : contact.name,
+                    ),
+                    subtitle: Text(
+                      '${contact.role} · ${contact.number}',
+                    ),
+                    onChanged: (selected) => setDialogState(() {
+                      selectedNumbers
+                        ..clear()
+                        ..add(selected!);
+                    }),
                   ),
-                  subtitle: Text(
-                    '${contact.role} · ${contact.number}',
-                  ),
-                  onChanged: (selected) => setDialogState(() {
-                    if (selected == true) {
-                      selectedNumbers.add(contact.number);
-                    } else {
-                      selectedNumbers.remove(contact.number);
-                    }
-                  }),
-                ),
             ],
           ),
           actions: [
@@ -357,6 +401,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
 
   Future<void> _sendCheckIn({
     required List<({String name, String role, String number})> contacts,
+    required MessageChannel channel,
     required String status,
     required String category,
   }) async {
@@ -397,6 +442,18 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
     var openedCount = 0;
     ref.read(emergencyProvider.notifier).setSendingSos(true);
     try {
+      if (channel == MessageChannel.whatsapp) {
+        final status = await WhatsAppService.openChat(
+          phone: contacts.single.number,
+          message: message,
+        );
+        if (status == WhatsAppOpenStatus.opened) {
+          _showCheckInMessage(context.tr('whatsapp_opened'));
+          return;
+        }
+        if (!await _confirmSmsFallback(status)) return;
+      }
+
       for (final contact in contacts) {
         final result = await SmsService.sendSms(
           phone: contact.number,
@@ -432,6 +489,63 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), duration: const Duration(seconds: 5)),
     );
+  }
+
+  Future<MessageChannel?> _chooseMessageChannel() {
+    return showDialog<MessageChannel>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.tr('message_channel_title')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.sms_outlined),
+              title: Text(context.tr('send_via_sms')),
+              subtitle: Text(context.tr('sms_channel_description')),
+              onTap: () => Navigator.pop(dialogContext, MessageChannel.sms),
+            ),
+            ListTile(
+              leading: const Icon(Icons.chat_outlined),
+              title: Text(context.tr('send_via_whatsapp')),
+              subtitle: Text(context.tr('whatsapp_channel_description')),
+              onTap: () =>
+                  Navigator.pop(dialogContext, MessageChannel.whatsapp),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(context.tr('cancel')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmSmsFallback(WhatsAppOpenStatus status) async {
+    final title = status == WhatsAppOpenStatus.invalidPhone
+        ? 'whatsapp_invalid_phone'
+        : 'whatsapp_unavailable';
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(context.tr(title)),
+            content: Text(context.tr('whatsapp_sms_fallback_prompt')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(context.tr('cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(context.tr('send_via_sms')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   @override
@@ -1090,6 +1204,8 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
     if (recipient == null) {
       return;
     }
+    final channel = await _chooseMessageChannel();
+    if (channel == null) return;
 
     ref.read(emergencyProvider.notifier).setSendingSos(true);
 
@@ -1191,6 +1307,23 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
       final coordinates = currentLocation != null
           ? '${currentLocation.latitude.toStringAsFixed(4)}, ${currentLocation.longitude.toStringAsFixed(4)}'
           : context.tr('unknown_location');
+      final sosMessage = _buildSosMessage(address, coordinates);
+
+      if (channel == MessageChannel.whatsapp) {
+        final status = await WhatsAppService.openChat(
+          phone: emContactNumber,
+          message: sosMessage,
+        );
+        if (status == WhatsAppOpenStatus.opened) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.tr('whatsapp_opened'))),
+            );
+          }
+          return;
+        }
+        if (!await _confirmSmsFallback(status)) return;
+      }
 
       // Log: SOS message prepared
       await ref
@@ -1207,8 +1340,7 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
       final sendResult = await _sendSmsMessage(
         context,
         emContactNumber,
-        address,
-        coordinates,
+        sosMessage,
       );
 
       // Log: actual SMS send/delivery outcome
@@ -1283,26 +1415,26 @@ class _EmergencyScreenState extends ConsumerState<EmergencyScreen>
   }
 
   /// Build human-readable location text from CachedLocation (includes both address and coordinates)
-  Future<SmsSendResult> _sendSmsMessage(
-    BuildContext context,
-    String phoneNumber,
-    String address,
-    String coordinates,
-  ) async {
+  String _buildSosMessage(String address, String coordinates) {
     // Keep the address compact; localized text may require multipart SMS.
     final safeAddress = address.length > 60
         ? '${address.substring(0, 57)}...'
         : address;
 
-    final message =
-        context.tr(
-          'sos_sms_template',
-          namedArgs: {
-            'location': safeAddress,
-            'coordinates': coordinates,
-          },
-        );
+    return context.tr(
+      'sos_sms_template',
+      namedArgs: {
+        'location': safeAddress,
+        'coordinates': coordinates,
+      },
+    );
+  }
 
+  Future<SmsSendResult> _sendSmsMessage(
+    BuildContext context,
+    String phoneNumber,
+    String message,
+  ) async {
     try {
       return await SmsService.sendSms(
         phone: phoneNumber.isNotEmpty ? phoneNumber : '',
